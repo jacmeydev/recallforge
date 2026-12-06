@@ -30,9 +30,15 @@ export const StudyFilterSchema = z.object({
    * "exam": ignore due dates and daily limits and ask first the cards you are
    * least likely to remember on the exam day of the deck (see update_deck).
    */
-  mode: z.enum(['normal', 'exam', 'quick']).optional(),
+  mode: z.enum(['normal', 'exam', 'quick', 'mistakes']).optional(),
   /** How to ask: recall (default), typing, multiple_choice or true_false (the last two are practice only). */
   format: z.enum(QUESTION_FORMATS as [string, ...string[]]).optional(),
+  /** Custom session: exactly these cards, in this order, ignoring due dates and daily limits. */
+  cardIds: z.array(z.string().trim().min(1)).min(1).max(500).optional(),
+  /** Custom and mistakes sessions: when the session started (from `session.since`); cards answered since then are done. */
+  since: z.string().datetime({ offset: true }).optional(),
+  /** Mistakes session: cards failed in the last N days (default 1). */
+  days: z.number().int().min(1).max(365).optional(),
 });
 
 export type StudyFilter = z.infer<typeof StudyFilterSchema>;
@@ -45,7 +51,7 @@ export const GradeSchema = z.object({
   answer: z.string().max(8000).optional(),
   feedback: z.string().max(8000).optional(),
   durationMs: z.number().int().min(0).max(24 * 60 * 60 * 1000).optional(),
-  mode: z.enum(['normal', 'exam', 'quick']).optional(),
+  mode: z.enum(['normal', 'exam', 'quick', 'mistakes']).optional(),
   format: z.enum(QUESTION_FORMATS as [string, ...string[]]).optional(),
   /** multiple_choice: the option the learner picked. */
   choice: z.string().max(8000).optional(),
@@ -168,12 +174,15 @@ export interface NextCardResult {
   /** Present when nothing is due: when the next card becomes due. */
   nextDueAt?: string | null;
   message?: string;
+  /** Custom and mistakes sessions: pass `since` back on every call (and to grade_card) so answered cards are not asked again. */
+  session?: { since: string };
 }
 
 export function nextCard(userId: string, filterInput: unknown = {}, now = new Date()): NextCardResult {
   const parsed = StudyFilterSchema.safeParse(filterInput ?? {});
   if (!parsed.success) throw badRequest('Invalid study filter', parsed.error.issues);
   const filter = parsed.data;
+  if (filter.cardIds || filter.mode === 'mistakes') return nextCustomCard(userId, filter, now);
   if (isPracticeFormat(filter.format as never)) return nextPracticeCard(userId, filter, now);
   if (filter.mode === 'exam') return withPresentation(nextExamCard(userId, filter, now), userId, filter);
   const scope = buildScope(userId, filter, now);
@@ -206,6 +215,67 @@ export function nextCard(userId: string, filterInput: unknown = {}, now = new Da
 function withPresentation(result: NextCardResult, userId: string, filter: StudyFilter): NextCardResult {
   if (!result.card) return result;
   return { ...result, presentation: present(getCardRow(userId, result.card.id), (filter.format as never) ?? 'recall') };
+}
+
+/**
+ * Custom session over a chosen set of cards (an agent's selection, or the cards
+ * failed recently): each card once, ignoring due dates and daily limits. Recall
+ * and typing answers reschedule the card as usual (an early review for FSRS);
+ * multiple choice and true/false stay practice.
+ */
+function nextCustomCard(userId: string, filter: StudyFilter, now: Date): NextCardResult {
+  const since = filter.since ?? now.toISOString();
+  const settings = getSettings(userId);
+  const where = ['c.user_id = @userId', `c.status = 'active'`, 'c.suspended = 0'];
+  const params: Record<string, unknown> = { userId, since };
+  if (filter.deck) {
+    const scope = deckScopeSql(userId, filter.deck);
+    where.push(scope.sql);
+    Object.assign(params, scope.params);
+  }
+  if (filter.tag) {
+    where.push(tagFilterSql('@tag'));
+    params.tag = filter.tag;
+  }
+  if (filter.cardIds) {
+    where.push(`c.id IN (SELECT value FROM json_each(@ids))`);
+    params.ids = JSON.stringify(filter.cardIds);
+  }
+  if (filter.mode === 'mistakes') {
+    where.push(
+      `EXISTS (SELECT 1 FROM review_logs r WHERE r.card_id = c.id AND r.rating = 'again' AND r.reviewed_at >= @failedSince AND r.reviewed_at < @since)`
+    );
+    params.failedSince = new Date(new Date(since).getTime() - (filter.days ?? 1) * 86_400_000).toISOString();
+  }
+  if (isPracticeFormat(filter.format as never)) where.push(`NOT (c.kind = 'occlusion' AND instr(c.occlusion, '"label"') = 0)`);
+  where.push(`NOT EXISTS (SELECT 1 FROM review_logs r WHERE r.card_id = c.id AND r.reviewed_at >= @since)`);
+  const rows = getDb().prepare(`${CARD_SELECT} WHERE ${where.join(' AND ')} LIMIT 2000`).all(params) as CardRow[];
+  const order = new Map((filter.cardIds ?? []).map((id, i) => [id, i]));
+  const ranked = filter.cardIds
+    ? rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+    : rows
+        .map((row) => ({ row, recall: retrievability(row, settings, now) ?? 0 }))
+        .sort((a, b) => a.recall - b.recall)
+        .map(({ row }) => row);
+  const remaining: QueueCounts = {
+    learning: 0,
+    review: ranked.filter((row) => row.state !== 'new').length,
+    new: ranked.filter((row) => row.state === 'new').length,
+  };
+  const pick = ranked[0];
+  if (!pick) {
+    return {
+      card: null,
+      remaining,
+      nextDueAt: null,
+      session: { since },
+      message:
+        filter.mode === 'mistakes' && !filter.since
+          ? `No cards failed in the last ${filter.days ?? 1} day(s).`
+          : 'Every card of this session has been answered.',
+    };
+  }
+  return { card: toQuestion(pick), presentation: present(pick, (filter.format as never) ?? 'recall'), remaining, session: { since } };
 }
 
 /** Practiced this recently = skipped, so a practice session keeps moving through the subject. */

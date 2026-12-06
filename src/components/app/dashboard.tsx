@@ -116,26 +116,27 @@ export function Dashboard() {
               {decks.map((deck) => (
                 <div
                   key={deck.id}
-                  className="flex flex-wrap items-center gap-3 p-3"
+                  className="flex items-center gap-3 p-3"
                   style={{ paddingLeft: `${0.75 + deck.depth * 1.5}rem` }}
                 >
-                  <Link href={`/deck/${deck.id}`} className={`min-w-0 flex-1 hover:underline ${deck.depth === 0 ? 'font-semibold' : 'font-medium'}`}>
-                    {deck.depth > 0 && <span className="mr-1 text-muted-foreground">└</span>}
-                    {deck.shortName}
-                    <span className="ml-2 text-xs font-normal text-muted-foreground">{deck.totals.total} tarjetas</span>
-                  </Link>
-                  <span className="text-xs text-muted-foreground">
-                    <span className="text-blue-600">{deck.totals.new} nuevas</span> ·{' '}
-                    <span className="text-emerald-600">{deck.totals.due} pendientes</span>
-                    {deck.totals.drafts > 0 && (
-                      <>
-                        {' '}·{' '}
-                        <Link href={`/drafts?deck=${encodeURIComponent(deck.id)}`} className="text-amber-600 hover:underline">
-                          {deck.totals.drafts} por revisar
-                        </Link>
-                      </>
-                    )}
-                  </span>
+                  <div className="min-w-0 flex-1">
+                    <Link href={`/deck/${deck.id}`} className={`hover:underline ${deck.depth === 0 ? 'font-semibold' : 'font-medium'}`}>
+                      {deck.depth > 0 && <span className="mr-1 text-muted-foreground">└</span>}
+                      {deck.shortName}
+                    </Link>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {deck.totals.total} tarjetas · <span className="text-blue-600">{deck.totals.new} nuevas</span> ·{' '}
+                      <span className="text-emerald-600">{deck.totals.due} pendientes</span>
+                      {deck.totals.drafts > 0 && (
+                        <>
+                          {' '}·{' '}
+                          <Link href={`/drafts?deck=${encodeURIComponent(deck.id)}`} className="text-amber-600 hover:underline">
+                            {deck.totals.drafts} por revisar
+                          </Link>
+                        </>
+                      )}
+                    </div>
+                  </div>
                   <Button asChild variant="outline" size="sm">
                     <Link href={`/review?deck=${encodeURIComponent(deck.id)}`}>Repasar</Link>
                   </Button>

@@ -10,7 +10,7 @@ type Params = { id: string };
 export const GET = route<Params>(({ user, params }) => ({ card: getCard(user.id, params.id) }));
 
 /**
- * PATCH /api/v1/cards/:id — { front?, back?, explanation?, source?, excerpt?, tags?, deck?, suspended?, reason? }
+ * PATCH /api/v1/cards/:id — { front?, back?, explanation?, source?, excerpt?, tags?, deck?, suspended?, occlusion?, reason? }
  * Content changes are recorded as revisions (GET /api/v1/cards/:id/revisions) and can be reverted.
  */
 export const PATCH = route<Params>(async ({ req, user, params }) => {

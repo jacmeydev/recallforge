@@ -177,6 +177,7 @@ Importar el mismo mazo otra vez solo añade lo nuevo. Y al revés: `node dist/cl
 La forma de estudiar anatomía, histología y radiología: una imagen con las estructuras tapadas, y cada región es una tarjeta.
 
 - **En la web**: en una materia, *Nueva tarjeta → Oclusión de imagen*: sube la imagen, arrastra (con el ratón o el dedo) sobre cada estructura y escribe su nombre. Regiones con el mismo número de grupo se preguntan juntas. Puedes tapar todas y preguntar una, o tapar solo la preguntada.
+- **Editar después**: en la tarjeta, *Editar* abre la imagen con sus regiones para añadir, quitar, renombrar o agrupar; las regiones que conservas mantienen su historial y las que quitas se suspenden (el agente lo hace con `update_card` y `occlusion`).
 - **Con el agente**: `add_cards` con `occlusion` (imagen y regiones en coordenadas relativas). Si tu agente ve imágenes, puede colocar él las regiones sobre un esquema rotulado.
 - **Compatible con Anki**: las notas de oclusión de Anki se importan con sus máscaras (rectángulos, elipses, polígonos, grupos) y se exportan como oclusión nativa de Anki, así que en AnkiDroid y AnkiMobile se ven igual.
 
@@ -248,6 +249,7 @@ Nada de esto obliga a nada: no hay avisos, puntos ni insignias; es información 
 1. Pon la **fecha del examen** en la materia (web: página de la materia; agente: `update_deck` con `exam_date`). Se aplica también a sus submaterias.
 2. Estudia en **modo examen** (web: «Repasar para el examen»; agente: `get_next_card` con `mode: "exam"`). Ignora el calendario normal y los límites diarios y te pregunta primero las tarjetas que tienes más riesgo de olvidar **el día del examen**, empezando por las que nunca has visto.
 3. El mapa de progreso muestra tu **recuerdo previsto el día del examen** por materia. La sesión termina cuando todas las tarjetas están previstas por encima de tu retención objetivo.
+4. Pregúntale al agente «¿llego al examen?» (`plan_exam`): calcula cuántas tarjetas nuevas al día necesitas para verlas todas antes del examen dejando los últimos días solo para repasar, cuántos minutos al día te llevará a tu ritmo y cómo vas ahora, y te dice si conviene subir el límite de nuevas.
 
 **Deshacer y tarjetas «sanguijuela».** Si calificaste mal, «Deshacer» (tecla Z en la web, `undo_last_review` en el agente) deja la tarjeta exactamente como estaba. Cuando una tarjeta se olvida 4 veces después de haberla aprendido, se marca con la etiqueta `leech` y el agente te propone reescribirla (dividirla, añadir una mnemotecnia o aclarar la pregunta).
 
@@ -260,6 +262,8 @@ En la web se eligen arriba de la tarjeta; el agente los pasa a `get_next_card` y
 | **Repaso** (por defecto) | La cola de repetición espaciada con tus límites diarios. | Sí |
 | **Sesión rápida** (`mode: "quick"`) | Solo lo que ya toca, sin tarjetas nuevas, 10 como máximo. Para un rato libre. | Sí |
 | **Examen** (`mode: "exam"`) | Lo que más riesgo tiene de olvidarse el día del examen, sin límites diarios. Separado de la cola diaria. | Sí, las respondidas |
+| **Mis errores** (`mode: "mistakes"`) | Vuelve a preguntar las tarjetas que fallaste hoy (o en los últimos `days` días), de la más débil a la menos. | Sí |
+| **A medida** (`card_ids`) | Exactamente las tarjetas que elijas el agente o tú (las sanguijuelas, las de una página, las que falló esta semana…), cada una una vez, sin mirar fechas ni límites. | Sí |
 | **Escribir** (`format: "typing"`) | Escribes la respuesta; se compara con la esperada como pista, pero la nota la decides tú (o el agente, por significado). | Sí |
 | **Opción múltiple** (`format: "multiple_choice"`) | 4 opciones: la correcta y respuestas reales de tus otras tarjetas de la misma asignatura. Corrección inmediata. | No (práctica) |
 | **Verdadero/falso** (`format: "true_false"`) | Se muestra una respuesta, correcta o de otra tarjeta, y dices si es la buena. | No (práctica) |
@@ -287,7 +291,7 @@ La IA propone; tú decides.
 |---|---|
 | `study` | Abre la sesión de estudio interactiva dentro del chat (MCP Apps). |
 | `show_progress` | Muestra el mapa de progreso en el chat, con botones para empezar. |
-| `get_next_card` | Da la siguiente pregunta, **sin la respuesta**. Filtros: materia, etiqueta, `mode` (`normal`, `quick`, `exam`) y `format` (`recall`, `typing`, `multiple_choice`, `true_false`). |
+| `get_next_card` | Da la siguiente pregunta, **sin la respuesta**. Filtros: materia, etiqueta, `mode` (`normal`, `quick`, `exam`, `mistakes`), `format` (`recall`, `typing`, `multiple_choice`, `true_false`) y `card_ids` para una sesión a medida. |
 | `reveal_answer` | Da la respuesta, la explicación, la fuente con su fragmento, tus intentos anteriores y cuándo volvería la tarjeta con cada calificación. |
 | `grade_card` | Registra cómo recordaste (`again`, `hard`, `good`, `easy`) o la opción elegida en práctica; avisa si es una sanguijuela y devuelve la siguiente pregunta. |
 | `correct_grade` | «Mi respuesta era correcta»: cambia la nota del último repaso y reprograma. |
@@ -295,19 +299,27 @@ La IA propone; tú decides.
 | `explain_card` | Material para explicar una tarjeta: fuente exacta y su contexto, intentos, tarjetas relacionadas. |
 | `get_stats` | Progreso de hoy, pendientes con minutos estimados, retención real de 30 días, previsión de 7 días y tarjetas más difíciles. |
 | `get_progress_map` | Mapa de dominio por materia, preparación de exámenes, recomendaciones, mapa de calor y cobertura de documentos. |
+| `get_review_history` | Qué estudiaste hoy, ayer, esta semana o en cualquier rango: acierto por materia, minutos, tarjetas falladas con tu última respuesta y cada repaso. |
+| `plan_exam` | ¿Llegas al examen? Nuevas al día, minutos al día, recuerdo previsto y consejos. |
 | `add_cards` | Crea hasta 500 tarjetas (con su fragmento de origen), opcionalmente como borradores; detecta duplicados y contradicciones; `dry_run` para comprobar sin guardar. |
 | `approve_cards` | Aprueba borradores (por id, por documento o por materia). |
-| `add_document`, `list_documents`, `read_document`, `delete_document` | Material de estudio: guardarlo, listarlo, leerlo parte por parte con su cobertura, borrarlo. |
+| `add_document`, `list_documents`, `read_document`, `delete_document` | Material de estudio: guardarlo (también desde una ruta de tu ordenador, hasta 30 MB), listarlo, leerlo parte por parte con su cobertura, borrarlo. |
 | `search_cards` | Busca por texto, materia, etiqueta, documento o estado (`new`, `due`, `leech`, `draft`…). |
-| `update_card`, `delete_cards` | Corrige (con motivo), reetiqueta, mueve, suspende o borra tarjetas. |
+| `update_card`, `delete_cards` | Corrige (con motivo), reetiqueta, mueve, suspende o borra tarjetas; también cambia las regiones de una oclusión. |
+| `bulk_update_cards` | Cambia muchas tarjetas a la vez (por ids o por búsqueda): suspender, mover, etiquetar, reiniciar o reprogramar; con vista previa (`dry_run`). |
+| `list_tags`, `rename_tag` | Etiquetas en uso con su número de tarjetas; renombrar o fusionar una etiqueta en todas las tarjetas. |
 | `card_history`, `revert_revision` | Historial de cambios de una tarjeta y restaurar una versión anterior. |
 | `import_data` | Importa mazos de Anki (.apkg/.colpkg), copias JSON o CSV/TSV, desde una ruta de tu ordenador o como texto. |
 | `export_data` | Escribe un `.apkg` (Anki, AnkiDroid, AnkiMobile), la copia JSON completa o un TSV. |
-| `add_image` | Guarda una imagen y devuelve el texto para ponerla en una tarjeta. |
+| `add_image` | Guarda una imagen (desde una ruta de tu ordenador o en base64) y devuelve el texto para ponerla en una tarjeta. |
 | `get_image` | Deja al agente ver una imagen (una figura de un documento o la de una tarjeta). |
 | `optimize_scheduler` | Ajusta FSRS a tu historial de repasos. |
 | `list_decks`, `update_deck`, `delete_deck` | Árbol de materias; renombrar, mover, poner fecha de examen o borrar. |
 | `update_settings` | Nuevas por día, repasos por día, retención objetivo, zona horaria. |
+
+Además trae **atajos** (prompts) para tu cliente: `study`, `plan_today`, `make_cards`, `review_mistakes` (repasar y entender tus errores), `exam_plan` (¿llego al examen?) y `weekly_review` (resumen de la semana), con autocompletado de materias y etiquetas.
+
+**Limitar lo que puede hacer el agente**: `RECALLFORGE_READ_ONLY=1` deja solo las herramientas de consulta (no estudia, no edita, no borra) y `RECALLFORGE_DISABLED_TOOLS="delete_*,import_data"` quita las que elijas (con `*` como comodín).
 
 ## La web local
 
@@ -333,17 +345,21 @@ Disponible mientras la web local está abierta (`http://127.0.0.1:3030`). En loc
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/v1/study/next?deck=&tag=&mode=&format=` | Siguiente pregunta (con opciones o afirmación en práctica) |
+| GET | `/api/v1/study/next?deck=&tag=&mode=&format=&cardIds=&since=&days=` | Siguiente pregunta (con opciones o afirmación en práctica); `mode=mistakes` o `cardIds=a,b` para sesiones a medida |
 | POST | `/api/v1/study/reveal` | `{ cardId }` → respuesta, explicación, fuente, intentos, intervalos |
 | POST | `/api/v1/study/grade` | `{ cardId, rating?, answer?, feedback?, durationMs?, mode?, format?, choice?, statement?, answerTrue?, deck?, tag? }` → resultado y siguiente pregunta |
 | POST | `/api/v1/study/correct` | `{ cardId, rating, reason? }` → «mi respuesta era correcta» |
 | POST | `/api/v1/study/undo` | `{ cardId? }` → deshace la última calificación |
 | GET | `/api/v1/stats?deck=&tag=` | Estadísticas |
 | GET | `/api/v1/progress?days=` | Mapa de progreso |
+| GET | `/api/v1/history?period=&from=&to=&deck=&tag=&cardId=&rating=&limit=` | Historial de repasos con resumen y tarjetas falladas |
+| GET | `/api/v1/plan?deck=&examDate=&reviewDays=` | Plan para llegar al examen |
 | GET, POST | `/api/v1/decks` | Listar o crear materias |
 | GET, PATCH, DELETE | `/api/v1/decks/{id o nombre}` | Ver, renombrar/mover/poner `examDate`, borrar |
 | GET, POST | `/api/v1/cards` | Buscar (`query, deck, tag, documentId, state, limit, offset`) o crear en lote (`deck?, documentId?, draft?, dryRun?, cards[]`) |
-| GET, PATCH, DELETE | `/api/v1/cards/{id}` | Ver, editar (`reason?` queda en el historial) o borrar una tarjeta |
+| GET, PATCH, DELETE | `/api/v1/cards/{id}` | Ver, editar (`reason?` queda en el historial; `occlusion` para las regiones) o borrar una tarjeta |
+| POST | `/api/v1/cards/bulk` | `{ cardIds? \| filter?, suspended?, deck?, addTags?, removeTags?, reset?, dueInDays?, dryRun?, reason? }` |
+| GET, POST | `/api/v1/tags` | Etiquetas con su recuento / `{ from, to }` para renombrar |
 | GET | `/api/v1/cards/{id}/explain` | Fuente exacta con contexto, intentos y tarjetas relacionadas |
 | GET | `/api/v1/cards/{id}/revisions` | Historial de cambios |
 | POST | `/api/v1/revisions/{id}/revert` | Restaurar la versión anterior a un cambio |
@@ -403,6 +419,8 @@ Variables opcionales:
 | `RECALLFORGE_TOKEN` | — | Exige este token en la web y la API (solo para acceso remoto) |
 | `PORT` | `3030` | Puerto de la web local |
 | `BASE_URL` | — | URL pública que se muestra en las instrucciones de conexión |
+| `RECALLFORGE_READ_ONLY` | — | `1`: el agente solo puede consultar |
+| `RECALLFORGE_DISABLED_TOOLS` | — | Herramientas que el agente no verá, p. ej. `delete_*,import_data` |
 
 ## Desarrollo
 
@@ -442,7 +460,7 @@ Tecnologías: Node.js, TypeScript, SQLite (better-sqlite3), ts-fsrs, MCP TypeScr
 | Crear tarjetas con poco esfuerzo | PDF, Word, PowerPoint, texto, HTML → partes y figuras → el agente crea **borradores editables**, básicos, cloze o de oclusión de imagen. Mazos de Anki en un comando. Escaneos y vídeos, a través de tu agente. |
 | Control del usuario | Corregir la nota, deshacer, editar con historial y restaurar, elegir materia, etiqueta, modo y formato. |
 | Algoritmo confiable y configurable | FSRS con retención objetivo, límites diarios y pasos ajustables, **optimizado con tu propio historial**; previsión de 7 días en repasos y minutos. |
-| Modos | Repaso, sesión rápida, examen, escribir, opción múltiple y verdadero/falso. |
+| Modos | Repaso, sesión rápida, examen, mis errores, a medida, escribir, opción múltiple y verdadero/falso. |
 | Contexto y fuentes | Documento, página/diapositiva/sección y fragmento exacto en cada tarjeta, verificado contra el texto. |
 | Propiedad de los datos | Un archivo local, sin cuentas; exportación `.apkg`, JSON completa y TSV; importación `.apkg`, JSON, CSV y TSV; `backup`; funciona sin internet. |
 | Interfaz limpia | Sin anuncios, ventanas emergentes ni gamificación obligatoria; la misma interfaz en el chat, en la web, en móvil y en escritorio (modo claro y oscuro). |
@@ -459,5 +477,4 @@ Tecnologías: Node.js, TypeScript, SQLite (better-sqlite3), ts-fsrs, MCP TypeScr
 ## Hoja de ruta
 
 - OCR para PDF escaneados (hoy los lee tu agente si tiene visión).
-- Editar las regiones de una oclusión ya creada desde la web.
 - Audio en las tarjetas (idiomas, auscultación).

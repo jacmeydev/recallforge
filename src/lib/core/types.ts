@@ -127,6 +127,8 @@ export interface Card extends QuestionCard {
   revealed?: string;
   /** Cloze cards: the editable source ({{c1::…}}) and extra notes shared by the note's cards. */
   cloze?: { text: string; extra: string; ord: number; noteId: string | null };
+  /** Image occlusion cards: the editable heading and extra notes shared by every card of the image. */
+  occlusionNote?: { heading: string; extra: string; noteId: string | null };
   explanation: string;
   source: string;
   /** Exact passage of the source the card comes from. */

@@ -4,14 +4,37 @@ import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api/client';
+import type { Occlusion } from '@/lib/core/types';
 
 interface Region {
+  shape?: 'rect' | 'ellipse' | 'polygon';
   left: number;
   top: number;
   width: number;
   height: number;
+  points?: Array<[number, number]>;
   label: string;
   group?: number;
+}
+
+/** Regions of a stored occlusion, as the editor handles them (text labels from Anki stay untouched on the server). */
+function regionsOf(occlusion: Occlusion): Region[] {
+  return occlusion.shapes
+    .filter((shape) => shape.shape !== 'text' && shape.ord > 0)
+    .map((shape) => {
+      const xs = shape.points?.map(([x]) => x) ?? [];
+      const ys = shape.points?.map(([, y]) => y) ?? [];
+      return {
+        shape: shape.shape as Region['shape'],
+        left: shape.left ?? Math.min(...xs),
+        top: shape.top ?? Math.min(...ys),
+        width: shape.width ?? Math.max(...xs) - Math.min(...xs),
+        height: shape.height ?? Math.max(...ys) - Math.min(...ys),
+        points: shape.points,
+        label: shape.label ?? '',
+        group: shape.ord,
+      };
+    });
 }
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
@@ -26,22 +49,26 @@ export function OcclusionEditor({
   onCreated,
   initialImage,
   source,
+  edit,
 }: {
   deck: string;
   onCreated: (count: number) => void;
+  /** Edit the regions of an existing image instead of creating cards. */
+  edit?: { cardId: string; occlusion: Occlusion; front: string; back: string; onCancel: () => void };
   /** Start from an image already stored (e.g. a figure of a document). */
   initialImage?: string;
   /** Link the cards to the document page they come from. */
   source?: { documentId: string; documentPart: number };
 }) {
+  const startImage = edit?.occlusion.image ?? initialImage;
   const [image, setImage] = useState<{ id: string; url: string } | null>(
-    initialImage ? { id: initialImage, url: `/api/v1/media/${initialImage}` } : null
+    startImage ? { id: startImage, url: `/api/v1/media/${startImage}` } : null
   );
-  const [regions, setRegions] = useState<Region[]>([]);
+  const [regions, setRegions] = useState<Region[]>(() => (edit ? regionsOf(edit.occlusion) : []));
   const [drawing, setDrawing] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
-  const [header, setHeader] = useState('');
-  const [extra, setExtra] = useState('');
-  const [hideAll, setHideAll] = useState(true);
+  const [header, setHeader] = useState(edit?.front ?? '');
+  const [extra, setExtra] = useState(edit?.back ?? '');
+  const [hideAll, setHideAll] = useState(edit?.occlusion.hideAll ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const box = useRef<HTMLDivElement>(null);
@@ -74,7 +101,21 @@ export function OcclusionEditor({
     if (!image || regions.length === 0) return;
     setBusy(true);
     setError('');
+    const payload = {
+      image: image.id,
+      hideAll,
+      regions: regions.map(({ label, group, shape, points, left, top, width, height }) => ({
+        ...(shape === 'polygon' && points ? { shape, points } : { ...(shape ? { shape } : {}), left, top, width, height }),
+        ...(label.trim() ? { label: label.trim() } : {}),
+        ...(group ? { group } : {}),
+      })),
+    };
     try {
+      if (edit) {
+        await api(`/api/v1/cards/${edit.cardId}`, { method: 'PATCH', body: { front: header.trim(), back: extra.trim(), occlusion: payload } });
+        onCreated(0);
+        return;
+      }
       const result = await api<{ created: unknown[] }>('/api/v1/cards', {
         method: 'POST',
         body: {
@@ -85,11 +126,7 @@ export function OcclusionEditor({
               front: header.trim(),
               ...(source ? { documentPart: source.documentPart } : {}),
               back: extra.trim() || undefined,
-              occlusion: {
-                image: image.id,
-                hideAll,
-                regions: regions.map(({ label, group, ...rest }) => ({ ...rest, ...(label.trim() ? { label: label.trim() } : {}), ...(group ? { group } : {}) })),
-              },
+              occlusion: payload,
             },
           ],
         },
@@ -120,7 +157,11 @@ export function OcclusionEditor({
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-muted-foreground">Arrastra sobre la imagen para tapar cada estructura y escribe su nombre. Cada región será una tarjeta.</p>
+      <p className="text-xs text-muted-foreground">
+        {edit
+          ? 'Arrastra para añadir regiones, cambia nombres o grupos, o quita las que sobran. Las regiones que conservan su número mantienen su historial; las que quites se suspenden.'
+          : 'Arrastra sobre la imagen para tapar cada estructura y escribe su nombre. Cada región será una tarjeta.'}
+      </p>
       <div
         ref={box}
         className="relative mx-auto w-fit touch-none select-none"
@@ -136,7 +177,17 @@ export function OcclusionEditor({
         }}
         onPointerUp={() => {
           if (drawing && drawing.w > 0.01 && drawing.h > 0.01) {
-            setRegions((current) => [...current, { left: round(drawing.x), top: round(drawing.y), width: round(drawing.w), height: round(drawing.h), label: '' }]);
+            setRegions((current) => [
+              ...current,
+              {
+                left: round(drawing.x),
+                top: round(drawing.y),
+                width: round(drawing.w),
+                height: round(drawing.h),
+                label: '',
+                ...(edit ? { group: Math.max(0, ...current.map((r) => r.group ?? 0)) + 1 } : {}),
+              },
+            ]);
           }
           start.current = null;
           setDrawing(null);
@@ -144,10 +195,31 @@ export function OcclusionEditor({
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={image.url} alt="Imagen a ocluir" className="block max-h-[70vh] max-w-full rounded-md" draggable={false} />
+        <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
+          {regions.map((region, i) =>
+            region.shape === 'polygon' && region.points ? (
+              <polygon key={i} points={region.points.map((p) => p.join(',')).join(' ')} fill="#ffeba2" fillOpacity={0.9} stroke="#171717" strokeWidth={0.003} />
+            ) : region.shape === 'ellipse' ? (
+              <ellipse
+                key={i}
+                cx={region.left + region.width / 2}
+                cy={region.top + region.height / 2}
+                rx={region.width / 2}
+                ry={region.height / 2}
+                fill="#ffeba2"
+                fillOpacity={0.9}
+                stroke="#171717"
+                strokeWidth={0.003}
+              />
+            ) : (
+              <rect key={i} x={region.left} y={region.top} width={region.width} height={region.height} fill="#ffeba2" fillOpacity={0.9} stroke="#171717" strokeWidth={0.003} />
+            )
+          )}
+        </svg>
         {regions.map((region, i) => (
           <div
             key={i}
-            className="absolute flex items-center justify-center border border-neutral-900 bg-[#ffeba2]/90 text-xs font-semibold text-neutral-900"
+            className="pointer-events-none absolute flex items-center justify-center text-xs font-semibold text-neutral-900"
             style={{ left: `${region.left * 100}%`, top: `${region.top * 100}%`, width: `${region.width * 100}%`, height: `${region.height * 100}%` }}
           >
             {region.group ?? i + 1}
@@ -201,11 +273,17 @@ export function OcclusionEditor({
       </label>
       <div className="flex flex-wrap gap-2">
         <Button onClick={() => void save()} disabled={busy || regions.length === 0}>
-          Crear {regions.length ? new Set(regions.map((r, i) => r.group ?? `r${i}`)).size : ''} tarjetas
+          {edit ? 'Guardar cambios' : `Crear ${regions.length ? new Set(regions.map((r, i) => r.group ?? `r${i}`)).size : ''} tarjetas`}
         </Button>
-        <Button variant="ghost" onClick={() => setImage(null)}>
-          Cambiar imagen
-        </Button>
+        {edit ? (
+          <Button variant="ghost" onClick={edit.onCancel}>
+            Cancelar
+          </Button>
+        ) : (
+          <Button variant="ghost" onClick={() => setImage(null)}>
+            Cambiar imagen
+          </Button>
+        )}
       </div>
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>

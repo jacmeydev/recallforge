@@ -87,14 +87,20 @@ export const ApproveCardsSchema = z
 
 export const CardPatchSchema = z
   .object({
-    front: z.string().trim().min(1).max(4000),
-    back: z.string().trim().min(1).max(8000),
+    front: z.string().trim().max(4000),
+    back: z.string().trim().max(8000),
     explanation: z.string().trim().max(8000),
     source: z.string().trim().max(500),
     excerpt: z.string().trim().max(2000),
     tags: tagsSchema,
     deck: z.string().trim().min(1).max(300),
     suspended: z.boolean(),
+    /**
+     * Image occlusion cards: the new regions (the image may be left out to keep it).
+     * Give each existing region its `group` (its number) so it keeps its review history;
+     * new regions get the next free number, and a number that disappears suspends its card.
+     */
+    occlusion: OcclusionInputSchema.extend({ image: z.string().trim().min(1).optional() }),
   })
   .partial();
 
@@ -227,7 +233,9 @@ export function toCard(row: CardRow, settings: StudySettings, now = new Date()):
   return {
     ...toQuestion(row),
     back: answerOf(row) || (occlusion ? row.back : ''),
-    ...(occlusion ? { occlusion: { ...occlusion, ord: row.cloze_ord ?? 1 } } : {}),
+    ...(occlusion
+      ? { occlusion: { ...occlusion, ord: row.cloze_ord ?? 1 }, occlusionNote: { heading: row.front, extra: row.back, noteId: row.note_id ?? null } }
+      : {}),
     ...(cloze
       ? {
           revealed: clozeRevealed(row.front, row.cloze_ord ?? 1),
@@ -547,9 +555,12 @@ interface CardContent {
   excerpt: string;
   tags: string[];
   deck: string;
+  /** Occlusion cards only: the image and its regions. */
+  occlusion?: Occlusion;
 }
 
 function contentOf(row: CardRow): CardContent {
+  const occlusion = row.kind === 'occlusion' ? parseOcclusion(row.occlusion) : null;
   return {
     front: row.front,
     back: row.back,
@@ -558,6 +569,51 @@ function contentOf(row: CardRow): CardContent {
     excerpt: row.excerpt ?? '',
     tags: parseTags(row.tags),
     deck: row.deck_name,
+    ...(occlusion ? { occlusion } : {}),
+  };
+}
+
+/** New regions for an occlusion card: existing numbers are kept, new regions get the next free one. */
+function editedOcclusion(userId: string, current: Occlusion, input: z.infer<typeof CardPatchSchema>['occlusion'] & object): Occlusion {
+  for (const region of input.regions) {
+    const box = region.left !== undefined && region.top !== undefined && region.width !== undefined && region.height !== undefined;
+    if (region.shape === 'polygon' ? !region.points : !box) {
+      throw badRequest('Every region needs left, top, width and height (0–1), or points for a polygon');
+    }
+  }
+  let next = Math.max(0, ...current.shapes.map((shape) => shape.ord), ...input.regions.map((region) => region.group ?? 0));
+  const shapes = input.regions.map(
+    (region): OcclusionShape => ({
+      ord: region.group ?? ++next,
+      shape: region.shape ?? 'rect',
+      ...(region.shape === 'polygon'
+        ? { points: region.points }
+        : { left: region.left, top: region.top, width: region.width, height: region.height }),
+      ...(region.label ? { label: region.label } : {}),
+    })
+  );
+  // Text labels drawn on the image in Anki are not editable here; keep them.
+  const texts = current.shapes.filter((shape) => shape.shape === 'text');
+  return {
+    image: input.image ? resolveMediaRef(userId, input.image, 0) : current.image,
+    hideAll: input.hideAll ?? current.hideAll,
+    shapes: [...shapes, ...texts],
+  };
+}
+
+/** Occlusion content as a patch (to revert a revision). */
+function occlusionPatch(occlusion: Occlusion) {
+  return {
+    image: occlusion.image,
+    hideAll: occlusion.hideAll,
+    regions: occlusion.shapes
+      .filter((shape) => shape.shape !== 'text' && shape.ord > 0)
+      .map(({ ord, shape, label, left, top, width, height, points }) => ({
+        group: ord,
+        shape: shape as 'rect' | 'ellipse' | 'polygon',
+        ...(label ? { label } : {}),
+        ...(shape === 'polygon' ? { points } : { left, top, width, height }),
+      })),
   };
 }
 
@@ -584,6 +640,10 @@ export function updateCard(userId: string, id: string, patch: unknown, editSourc
       tags: data.tags ? normalizeTags(data.tags) : before.tags,
       deck: deck.name,
     };
+    if (row.kind !== 'occlusion' && !after.front) throw badRequest('The question cannot be empty');
+    if (row.kind === 'basic' && !after.back && !isCloze(after.front)) throw badRequest('The answer cannot be empty');
+    if (before.occlusion) after.occlusion = data.occlusion ? editedOcclusion(userId, before.occlusion, data.occlusion) : before.occlusion;
+    else if (data.occlusion) throw badRequest('Only image occlusion cards have regions');
     const now = nowIso();
     db.prepare(
       `UPDATE cards SET front = ?, back = ?, explanation = ?, source = ?, excerpt = ?, tags = ?, deck_id = ?, suspended = ?, updated_at = ?
@@ -601,15 +661,8 @@ export function updateCard(userId: string, id: string, patch: unknown, editSourc
       id,
       userId
     );
-    if (row.kind === 'occlusion') {
-      // Regions stay; the heading, notes and tags are shared by every card of the image.
-      if (row.note_id) {
-        db.prepare(
-          `UPDATE cards SET front = @front, back = @back, explanation = @explanation, source = @source, excerpt = @excerpt, tags = @tags,
-             deck_id = @deckId, updated_at = @now WHERE note_id = @noteId AND user_id = @userId AND id != @id`
-        ).run({ ...after, tags: JSON.stringify(after.tags), deckId: deck.id, now, noteId: row.note_id, userId, id });
-      }
-    } else if (row.kind === 'cloze' || isCloze(after.front)) syncClozeNote(userId, id, after, deck.id, now);
+    if (row.kind === 'occlusion') syncOcclusionNote(userId, id, after, deck.id, now, before.occlusion ? occlusionOrdinals(before.occlusion) : []);
+    else if (row.kind === 'cloze' || isCloze(after.front)) syncClozeNote(userId, id, after, deck.id, now);
     if (JSON.stringify(before) !== JSON.stringify(after)) {
       db.prepare(
         `INSERT INTO card_revisions (id, user_id, card_id, changed_at, source, reason, before, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -617,6 +670,70 @@ export function updateCard(userId: string, id: string, patch: unknown, editSourc
     }
   })();
   return getCard(userId, id);
+}
+
+/**
+ * Keep every card of an image in step after an edit: the heading, notes, tags and
+ * regions are shared; a new region number gets its own card and one that
+ * disappears is suspended (never deleted, so its history is kept).
+ */
+function syncOcclusionNote(userId: string, cardId: string, content: CardContent, deckId: string, now: string, previousOrds: number[]): void {
+  const db = getDb();
+  const occlusion = content.occlusion!;
+  const ords = occlusionOrdinals(occlusion);
+  if (ords.length === 0) throw badRequest('An image occlusion needs at least one region');
+  const card = db.prepare(`SELECT * FROM cards WHERE id = ?`).get(cardId) as CardRow;
+  let noteId = card.note_id;
+  if (!noteId) {
+    noteId = genId();
+    db.prepare(`UPDATE cards SET note_id = ? WHERE id = ?`).run(noteId, cardId);
+  }
+  const json = JSON.stringify(occlusion);
+  db.prepare(
+    `UPDATE cards SET front = @front, back = @back, explanation = @explanation, source = @source, excerpt = @excerpt, tags = @tags,
+       deck_id = @deckId, occlusion = @json, updated_at = @now WHERE note_id = @noteId AND user_id = @userId`
+  ).run({ ...content, tags: JSON.stringify(content.tags), deckId, json, now, noteId, userId });
+  const siblings = db.prepare(`SELECT id, cloze_ord, suspended FROM cards WHERE note_id = ? AND user_id = ?`).all(noteId, userId) as Array<{
+    id: string;
+    cloze_ord: number | null;
+    suspended: number;
+  }>;
+  for (const sibling of siblings) {
+    const ord = sibling.cloze_ord ?? -1;
+    if (!ords.includes(ord) && !sibling.suspended) {
+      db.prepare(`UPDATE cards SET suspended = 1, updated_at = ? WHERE id = ?`).run(now, sibling.id);
+    } else if (ords.includes(ord) && !previousOrds.includes(ord) && sibling.suspended) {
+      // A region removed earlier is back (e.g. the edit was reverted): its card returns with its history.
+      db.prepare(`UPDATE cards SET suspended = 0, updated_at = ? WHERE id = ?`).run(now, sibling.id);
+    }
+  }
+  for (const ord of ords) {
+    if (siblings.some((sibling) => sibling.cloze_ord === ord)) continue;
+    db.prepare(
+      `INSERT INTO cards (id, user_id, deck_id, front, back, explanation, source, excerpt, tags, state, due_at, status, document_id, document_part,
+         kind, cloze_ord, note_id, occlusion, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, 'occlusion', ?, ?, ?, ?, ?)`
+    ).run(
+      genId(),
+      userId,
+      deckId,
+      content.front,
+      content.back,
+      content.explanation,
+      content.source,
+      content.excerpt,
+      JSON.stringify(content.tags),
+      now,
+      card.status,
+      card.document_id,
+      card.document_part,
+      ord,
+      noteId,
+      json,
+      now,
+      now
+    );
+  }
 }
 
 /**
@@ -711,8 +828,8 @@ export function revertRevision(userId: string, revisionId: string): Card {
     .prepare(`SELECT card_id, before FROM card_revisions WHERE user_id = ? AND id = ?`)
     .get(userId, revisionId) as { card_id: string; before: string } | undefined;
   if (!row) throw notFound('Revision', revisionId);
-  const before = JSON.parse(row.before) as CardContent;
-  return updateCard(userId, row.card_id, before, 'revert', `Reverted revision ${revisionId}`);
+  const { occlusion, ...before } = JSON.parse(row.before) as CardContent;
+  return updateCard(userId, row.card_id, { ...before, ...(occlusion ? { occlusion: occlusionPatch(occlusion) } : {}) }, 'revert', `Reverted revision ${revisionId}`);
 }
 
 export function deleteCards(userId: string, ids: string[]): { deleted: string[]; notFound: string[] } {

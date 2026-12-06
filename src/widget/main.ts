@@ -46,7 +46,7 @@ const state = {
 };
 
 const root = document.getElementById('app')!;
-const app = new App({ name: 'RecallForge', version: '3.0.0' });
+const app = new App({ name: 'RecallForge', version: '3.1.0' });
 
 const esc = (text: string) =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

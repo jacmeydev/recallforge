@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { FileInput } from '@/components/ui/file-input';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api/client';
 import type { DocumentSummary } from '@/lib/core/documents';
@@ -25,6 +26,7 @@ export function DocumentsView() {
   const [error, setError] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [uploads, setUploads] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,7 +59,7 @@ export function DocumentsView() {
       if (!res.ok) throw new Error(data?.error?.message ?? 'No se pudo subir el archivo');
       setUploaded(data.document);
       setTitle('');
-      if (fileInput.current) fileInput.current.value = '';
+      setUploads((n) => n + 1);
       setReloadToken((token) => token + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error');
@@ -82,7 +84,7 @@ export function DocumentsView() {
         </CardHeader>
         <CardContent>
           <form onSubmit={upload} className="grid gap-3 md:grid-cols-2">
-            <input ref={fileInput} type="file" accept={ACCEPT} className="text-sm md:col-span-2" required />
+            <FileInput key={uploads} ref={fileInput} accept={ACCEPT} className="md:col-span-2" required />
             <Input value={deck} onChange={(e) => setDeck(e.target.value)} placeholder="Materia, p. ej. Medicina::Farmacología" list="deck-paths" />
             <datalist id="deck-paths">
               {decks.map((d) => (

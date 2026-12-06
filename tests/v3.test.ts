@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { exportApkg, importApkg, ankiHtmlToText, renderAnkiTemplate } from '@/lib/core/anki';
-import { addCards, getCard, searchCards, updateCard } from '@/lib/core/cards';
+import { addCards, getCard, listRevisions, revertRevision, searchCards, updateCard } from '@/lib/core/cards';
 import { clozeAnswer, clozeOrdinals, clozeQuestion, clozeRevealed } from '@/lib/core/cloze';
 import { getDb } from '@/lib/core/db';
 import { importDocumentFile, readDocument, getDocument } from '@/lib/core/documents';
@@ -250,6 +250,59 @@ describe('image occlusion', () => {
     expect(getCard(user.id, res.created[1].id).back).toBe('Nervio radial');
     expect(() => addCards(user.id, { deck: 'X', cards: [{ occlusion: { image: 'media:nope', regions: [{ left: 0, top: 0, width: 0.1, height: 0.1 }] } }] })).toThrow(/not found/);
     expect(() => addCards(user.id, { deck: 'X', cards: [{ occlusion: { image: media.id, regions: [{ left: 0 }] } }] })).toThrow(/needs left, top/);
+  });
+
+  it('edits the regions of an image: kept numbers keep their history, new ones get cards, removed ones are suspended', async () => {
+    const { user } = await createTestUser();
+    const media = saveMedia(user.id, { filename: 'plexo.png', data: PNG });
+    const res = addCards(user.id, {
+      deck: 'Anatomía',
+      cards: [
+        {
+          front: 'Plexo',
+          back: 'Vista anterior',
+          occlusion: {
+            image: media.id,
+            regions: [
+              { label: 'Axilar', left: 0.1, top: 0.1, width: 0.2, height: 0.1 },
+              { label: 'Radial', left: 0.5, top: 0.5, width: 0.2, height: 0.1 },
+            ],
+          },
+        },
+      ],
+    });
+    const [first, second] = res.created.map((c) => c.id);
+    gradeCard(user.id, first, { rating: 3 });
+    const edited = updateCard(user.id, second, {
+      front: 'Plexo braquial',
+      occlusion: {
+        regions: [
+          { group: 1, label: 'Nervio axilar', left: 0.12, top: 0.1, width: 0.2, height: 0.1 },
+          { label: 'Mediano', left: 0.3, top: 0.7, width: 0.2, height: 0.1 },
+        ],
+      },
+    }, 'web');
+    expect(edited.suspended).toBe(true);
+    const cards = searchCards(user.id, { deck: 'Anatomía', limit: 10 }).cards;
+    const active = cards.filter((c) => !c.suspended).sort((a, b) => a.occlusion!.ord - b.occlusion!.ord);
+    expect(active.map((c) => [c.occlusion!.ord, c.back])).toEqual([
+      [1, 'Nervio axilar'],
+      [3, 'Mediano'],
+    ]);
+    expect(active[0].id).toBe(first);
+    expect(active[0].reps).toBe(1);
+    expect(active.every((c) => c.occlusionNote?.heading === 'Plexo braquial' && c.occlusionNote.extra === 'Vista anterior')).toBe(true);
+    // The change is a revision and can be undone.
+    const revisions = listRevisions(user.id, second);
+    expect(revisions[0].changes.map((c) => c.field).sort()).toEqual(['front', 'occlusion']);
+    revertRevision(user.id, revisions[0].id);
+    expect(getCard(user.id, first).back).toBe('Axilar');
+    expect(getCard(user.id, second).suspended).toBe(false);
+    expect(searchCards(user.id, { deck: 'Anatomía', limit: 10 }).cards.find((c) => c.occlusion!.ord === 3)?.suspended).toBe(true);
+    expect(() => updateCard(user.id, first, { occlusion: { regions: [{ left: 0.1 }] } })).toThrow(/needs left/);
+    const basic = addCards(user.id, { deck: 'X', cards: [{ front: 'Q', back: 'A' }] }).created[0];
+    expect(() => updateCard(user.id, basic.id, { occlusion: { regions: [{ left: 0, top: 0, width: 0.1, height: 0.1 }] } })).toThrow(/Only image occlusion/);
+    expect(() => updateCard(user.id, basic.id, { front: '' })).toThrow(/cannot be empty/);
   });
 
   it('imports Anki image occlusion notes and exports them back as Anki image occlusion', async () => {
