@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { FileInput } from '@/components/ui/file-input';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api/client';
 import type { UserSettings } from '@/lib/core/settings';
@@ -137,7 +138,7 @@ export function SettingsView({ connection }: { connection: ConnectionInfo }) {
                 <Input name="maxReviewsPerDay" type="number" min="0" defaultValue={settings.maxReviewsPerDay} />
               </Field>
               <Field label="Zona horaria">
-                <Input name="timezone" defaultValue={settings.timezone} list="timezones" />
+                <TimezoneInput value={settings.timezone} />
                 <datalist id="timezones">
                   {typeof Intl.supportedValuesOf === 'function' &&
                     Intl.supportedValuesOf('timeZone').map((tz) => <option key={tz} value={tz} />)}
@@ -210,6 +211,26 @@ function OptimizeRow({ personalised }: { personalised: boolean }) {
   );
 }
 
+function TimezoneInput({ value }: { value: string }) {
+  const input = useRef<HTMLInputElement>(null);
+  // The device's timezone is only known in the browser (empty while rendering on the server).
+  const device = useSyncExternalStore(
+    () => () => {},
+    () => Intl.DateTimeFormat().resolvedOptions().timeZone ?? '',
+    () => ''
+  );
+  return (
+    <>
+      <Input ref={input} name="timezone" defaultValue={value} list="timezones" />
+      {device && device !== value && (
+        <button type="button" className="mt-1 text-left text-xs text-primary hover:underline" onClick={() => input.current && (input.current.value = device)}>
+          Usar la de este dispositivo ({device}): el día de estudio empieza a tu hora
+        </button>
+      )}
+    </>
+  );
+}
+
 function DataCard({ databasePath }: { databasePath: string }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
@@ -269,11 +290,11 @@ function DataCard({ databasePath }: { databasePath: string }) {
           <div className="font-medium">Importar</div>
           <p className="text-xs text-muted-foreground">
             Un mazo de Anki (.apkg: AnKing, mazos compartidos o tu colección, con cloze, imágenes, programación e historial), una copia
-            JSON de RecallForge (se fusiona sin duplicar) o un CSV/TSV con pregunta y respuesta Para mazos de más de 30 MB, pídeselo a tu agente
+            JSON de RecallForge (se fusiona sin duplicar) o un CSV/TSV con pregunta y respuesta. Para mazos de más de 30 MB, pídeselo a tu agente
             («importa ~/Descargas/AnKing.apkg») o usa <code>recallforge import</code>.
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <input name="file" type="file" accept=".apkg,.colpkg,.json,.csv,.tsv,.txt" className="max-w-full text-xs" />
+            <FileInput name="file" accept=".apkg,.colpkg,.json,.csv,.tsv,.txt" />
             <Input name="deck" placeholder="Materia donde ponerlo (opcional)" className="h-8 max-w-xs text-xs" />
             <label className="flex items-center gap-1 text-xs">
               <input type="checkbox" name="draft" value="true" /> como borradores
@@ -292,7 +313,7 @@ function DataCard({ databasePath }: { databasePath: string }) {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="space-y-1 text-sm">
+    <label className="flex flex-col gap-1 text-sm">
       <span className="text-muted-foreground">{label}</span>
       {children}
     </label>

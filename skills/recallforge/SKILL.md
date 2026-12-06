@@ -53,14 +53,20 @@ Pass the same `mode`/`format` to `study/next` and `study/grade`.
 - Multiple choice: `format=multiple_choice`; show `presentation.choices` lettered and grade with `{"cardId","format":"multiple_choice","choice":"<option text>"}`.
 - True/false: `format=true_false`; show `presentation.statement`, ask if it is right, grade with `{"cardId","format":"true_false","statement":"...","answerTrue":true}`.
 - Multiple choice and true/false are checked objectively and logged as practice: they never change the schedule.
+- Mistakes: `mode=mistakes&days=1` asks again the cards failed in the last days, weakest first.
+- Custom: `cardIds=a,b,c` drills exactly those cards (leeches, a document page, this week's failures from `GET /api/v1/history`), once each, ignoring due dates and limits.
+- Both return `session.since`: pass it back as `since` on every following `study/next` and in each grade (with the same `cardIds`/`mode`) so each card is asked once.
 
 ## Exam preparation
 
 1. Set the exam day on the subject: `rf -X PATCH "$RECALLFORGE_URL/api/v1/decks/Medicina::Microbiología" -d '{"examDate":"2026-10-20"}'`.
 2. Study with `mode=exam`: `rf "$RECALLFORGE_URL/api/v1/study/next?deck=Medicina::Microbiología&mode=exam"` and pass `"mode":"exam"` in each grade. It ignores due dates and daily limits and asks first the cards least likely to be remembered on exam day.
 3. Report readiness from `GET /api/v1/progress` (`subjects[].exam.predictedRecall`).
+4. "Will I make it?": `GET /api/v1/plan?deck=Medicina::Microbiología` gives unseen cards, new cards per day to finish before the exam (last days review only), estimated daily minutes, predicted recall on exam day and advice. Propose raising `newCardsPerDay` only if the learner agrees.
 
 ## Progress
+
+`GET /api/v1/history?period=today|yesterday|week|month` summarises what was studied: reviews, accuracy per subject, minutes, and the failed cards with the last wrong answer. Use it to close a session or to answer "¿qué estudié esta semana?"; cards failed repeatedly are often badly worded: propose a better version.
 
 `GET /api/v1/progress` returns every subject's mastery (estimated recall of all its cards now; unseen cards count as 0), coverage, consolidated and weak counts, exam readiness, `workload` (minutes due today at the learner's own pace), `recommendations` (what to do next, most urgent first), a daily study heatmap and document coverage. Summarize it briefly with the next action; streaks and heatmaps are information, never pressure.
 
@@ -126,7 +132,8 @@ Never invent facts: every card must be supported by the material. Skip parts tha
 ## Organization
 
 - Decks are subject paths: `Medicina::Farmacología::Antibióticos`. Missing levels are created automatically, and filtering by a deck includes its subdecks. Check `GET /api/v1/decks` and reuse existing subjects before creating new ones.
-- Tags are for cross-cutting topics (`alto-rendimiento`, `parcial-2`).
+- Tags are for cross-cutting topics (`alto-rendimiento`, `parcial-2`). `GET /api/v1/tags` lists them with counts; `POST /api/v1/tags {"from","to"}` renames or merges one everywhere.
+- Many cards at once: `POST /api/v1/cards/bulk` with `cardIds` or `filter` (`query, deck, tag, documentId, state`) and `suspended`, `deck`, `addTags`, `removeTags`, `reset` or `dueInDays`. Send `"dryRun": true` first and confirm with the learner.
 
 ## Other useful calls
 
@@ -135,7 +142,7 @@ Never invent facts: every card must be supported by the material. Skip parts tha
 | Progress, due counts, weakest cards | `GET /api/v1/stats?deck=&tag=` |
 | List decks with counts | `GET /api/v1/decks` |
 | Find cards | `GET /api/v1/cards?query=&deck=&tag=&documentId=&state=new\|learning\|review\|due\|leech\|suspended\|draft` |
-| Fix or move a card (propose it first) | `PATCH /api/v1/cards/{id}` with any of `front, back, explanation, source, excerpt, tags, deck, suspended` and a `reason` |
+| Fix or move a card (propose it first) | `PATCH /api/v1/cards/{id}` with any of `front, back, explanation, source, excerpt, tags, deck, suspended` (and `occlusion` regions for image occlusion) and a `reason` |
 | Edit history / undo an edit | `GET /api/v1/cards/{id}/revisions`, `POST /api/v1/revisions/{revisionId}/revert` |
 | Import cards or a backup | `POST /api/v1/import` with a RecallForge JSON export, CSV or TSV (`?deck=&draft=true`) |
 | Export | `GET /api/v1/export` (JSON, everything) or `?format=tsv` (Anki / spreadsheets) |

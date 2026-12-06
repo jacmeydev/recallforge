@@ -13,6 +13,10 @@ import * as mcpRoute from '@/app/api/mcp/route';
 import * as documentsRoute from '@/app/api/v1/documents/route';
 import * as documentReadRoute from '@/app/api/v1/documents/[id]/read/route';
 import * as approveRoute from '@/app/api/v1/cards/approve/route';
+import * as bulkRoute from '@/app/api/v1/cards/bulk/route';
+import * as tagsRoute from '@/app/api/v1/tags/route';
+import * as historyRoute from '@/app/api/v1/history/route';
+import * as planRoute from '@/app/api/v1/plan/route';
 import { buildPdf, buildPptx } from './fixtures';
 import { useFreshDatabase } from './helpers';
 
@@ -183,6 +187,41 @@ describe('REST API v1', () => {
   });
 });
 
+describe('REST API for agents: custom sessions, bulk, tags, history and plans', () => {
+  it('drills chosen cards, reorganises them and reports history and an exam plan', async () => {
+    const added = await json(
+      await call(cardsRoute.POST as RouteHandler, '/api/v1/cards', {
+        method: 'POST',
+        body: { deck: 'Farmaco', cards: [{ front: 'Q1', back: 'A1', tags: ['t1'] }, { front: 'Q2', back: 'A2', tags: ['t1'] }] },
+      })
+    );
+    const [a, b] = added.body.created.map((c: { id: string }) => c.id);
+    const first = await json(await call(nextRoute.GET as RouteHandler, `/api/v1/study/next?cardIds=${b},${a}`));
+    expect(first.body.card.id).toBe(b);
+    const graded = await json(
+      await call(gradeRoute.POST as RouteHandler, '/api/v1/study/grade', {
+        method: 'POST',
+        body: { cardId: b, rating: 'again', cardIds: [b, a], since: first.body.session.since },
+      })
+    );
+    expect(graded.body.next.card.id).toBe(a);
+    const mistakes = await json(await call(nextRoute.GET as RouteHandler, '/api/v1/study/next?mode=mistakes&days=1'));
+    expect(mistakes.body.card.id).toBe(b);
+
+    const bulk = await json(await call(bulkRoute.POST as RouteHandler, '/api/v1/cards/bulk', { method: 'POST', body: { filter: { tag: 't1' }, addTags: ['t2'] } }));
+    expect(bulk.body).toMatchObject({ matched: 2, changed: 2 });
+    expect((await json(await call(tagsRoute.POST as RouteHandler, '/api/v1/tags', { method: 'POST', body: { from: 't2', to: 'parcial' } }))).body.changed).toBe(2);
+    expect((await json(await call(tagsRoute.GET as RouteHandler, '/api/v1/tags'))).body.tags.map((t: { tag: string }) => t.tag)).toEqual(['parcial', 't1']);
+
+    const history = await json(await call(historyRoute.GET as RouteHandler, '/api/v1/history?period=today&limit=0'));
+    expect(history.body.summary.reviews).toBe(1);
+    expect(history.body.failedCards[0].id).toBe(b);
+    const exam = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+    const plan = await json(await call(planRoute.GET as RouteHandler, `/api/v1/plan?deck=Farmaco&examDate=${exam}`));
+    expect(plan.body.cards).toMatchObject({ total: 2, unseen: 1 });
+  });
+});
+
 describe('MCP endpoint', () => {
   let rpcId = 0;
 
@@ -231,6 +270,7 @@ describe('MCP endpoint', () => {
       'add_document',
       'add_image',
       'approve_cards',
+      'bulk_update_cards',
       'card_history',
       'correct_grade',
       'delete_cards',
@@ -241,13 +281,17 @@ describe('MCP endpoint', () => {
       'get_image',
       'get_next_card',
       'get_progress_map',
+      'get_review_history',
       'get_stats',
       'grade_card',
       'import_data',
       'list_decks',
       'list_documents',
+      'list_tags',
       'optimize_scheduler',
+      'plan_exam',
       'read_document',
+      'rename_tag',
       'reveal_answer',
       'revert_revision',
       'search_cards',
@@ -264,7 +308,7 @@ describe('MCP endpoint', () => {
       'widget_undo',
     ]);
     const prompts = (await rpc('prompts/list')).body.result.prompts.map((p: { name: string }) => p.name).sort();
-    expect(prompts).toEqual(['make_cards', 'plan_today', 'study']);
+    expect(prompts).toEqual(['exam_plan', 'make_cards', 'plan_today', 'review_mistakes', 'study', 'weekly_review']);
   });
 
   it('lets an agent create cards and run a study session end to end', async () => {

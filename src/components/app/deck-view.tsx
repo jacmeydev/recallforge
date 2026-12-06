@@ -299,7 +299,19 @@ export function DeckView({ deckId, initialState = '' }: { deckId: string; initia
 
         <div className="divide-y rounded-xl border bg-card">
           {cards.map((card) =>
-            editing?.id === card.id ? (
+            editing?.id === card.id && card.occlusion ? (
+              <div key={card.id} className="p-4">
+                <OcclusionEditor
+                  deck={deckId}
+                  edit={{ cardId: card.id, occlusion: card.occlusion, front: card.occlusionNote?.heading ?? '', back: card.occlusionNote?.extra ?? '', onCancel: () => setEditing(null) }}
+                  onCreated={() => {
+                    setEditing(null);
+                    setMessage('Regiones actualizadas');
+                    reload();
+                  }}
+                />
+              </div>
+            ) : editing?.id === card.id ? (
               <div key={card.id} className="grid gap-3 p-4 md:grid-cols-2">
                 <CardFields draft={editing.draft} onChange={(next) => setEditing({ id: card.id, draft: next })} />
                 <div className="flex gap-2 md:col-span-2">
@@ -320,6 +332,9 @@ export function DeckView({ deckId, initialState = '' }: { deckId: string; initia
                 </div>
                 <div className="text-sm">
                   <RichText text={card.cloze ? card.cloze.extra : card.back} />
+                  {card.occlusionNote?.extra && card.occlusionNote.extra !== card.back && (
+                    <p className="mt-1 text-xs text-muted-foreground">{card.occlusionNote.extra}</p>
+                  )}
                   {card.explanation && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{card.explanation}</p>}
                   <div className="mt-1">
                     <CardSource card={card} />
@@ -369,6 +384,17 @@ export function DeckView({ deckId, initialState = '' }: { deckId: string; initia
   );
 }
 
+const FIELD_LABEL: Record<string, string> = {
+  front: 'Pregunta',
+  back: 'Respuesta',
+  explanation: 'Explicación',
+  source: 'Fuente',
+  excerpt: 'Fragmento',
+  tags: 'Etiquetas',
+  deck: 'Materia',
+  occlusion: 'Regiones de la imagen',
+};
+
 const EDIT_SOURCE: Record<string, string> = { agent: 'agente', web: 'tú (web)', api: 'API', revert: 'restauración' };
 
 function CardHistory({ cardId, onReverted }: { cardId: string; onReverted: () => void }) {
@@ -398,12 +424,19 @@ function CardHistory({ cardId, onReverted }: { cardId: string; onReverted: () =>
               Restaurar lo anterior
             </button>
           </div>
-          {revision.changes.map((change) => (
-            <div key={change.field}>
-              <span className="font-medium">{change.field}:</span> <del className="text-muted-foreground">{String(change.before)}</del> →{' '}
-              <ins className="no-underline">{String(change.after)}</ins>
-            </div>
-          ))}
+          {revision.changes.map((change) =>
+            change.field === 'occlusion' ? (
+              <div key={change.field}>
+                <span className="font-medium">{FIELD_LABEL.occlusion}</span> cambiadas
+              </div>
+            ) : (
+              <div key={change.field}>
+                <span className="font-medium">{FIELD_LABEL[change.field] ?? change.field}:</span>{' '}
+                <del className="text-muted-foreground">{Array.isArray(change.before) ? change.before.join(', ') : String(change.before)}</del> →{' '}
+                <ins className="no-underline">{Array.isArray(change.after) ? change.after.join(', ') : String(change.after)}</ins>
+              </div>
+            )
+          )}
         </li>
       ))}
     </ul>

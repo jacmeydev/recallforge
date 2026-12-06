@@ -246,6 +246,20 @@ export async function importApkg(userId: string, file: string, options: AnkiImpo
         for (const [entry, name] of Object.entries(map)) mediaEntry.set(name, entry);
       }
     }
+    // Anki declares some columns with its own "unicase" collation; recent SQLite versions refuse to read those
+    // tables without it. This is a temporary copy, so drop the collation from its schema (the data is untouched).
+    try {
+      const writable = openSqlite(dbFile);
+      try {
+        writable.exec(
+          `PRAGMA writable_schema = ON; UPDATE sqlite_master SET sql = replace(sql, ' COLLATE unicase', '') WHERE sql LIKE '%COLLATE unicase%'; PRAGMA writable_schema = OFF;`
+        );
+      } finally {
+        writable.close();
+      }
+    } catch {
+      // Read-only schema (defensive mode): SQLite versions that need this allow it; others read the tables as they are.
+    }
     // Media files are read up front (only those referenced by notes), then the import is one transaction.
     const anki = openSqlite(dbFile, { readonly: true });
     try {
