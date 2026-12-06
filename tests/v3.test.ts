@@ -312,6 +312,7 @@ describe('figures in documents', () => {
     const res = await client.callTool({ name: 'get_image', arguments: { image: figure.markdown } });
     const blocks = res.content as Array<{ type: string; text?: string; mimeType?: string }>;
     expect(JSON.parse(blocks[0].text!)).toMatchObject({ width: 400, height: 300 });
+    expect(res.structuredContent).toMatchObject({ width: 400, height: 300 });
     expect(blocks[1]).toMatchObject({ type: 'image', mimeType: 'image/png' });
   });
 });
