@@ -190,6 +190,7 @@ describe('MCP Apps (study widget in the chat)', () => {
     const { client } = await connect();
     const res = await client.callTool({ name: 'add_cards', arguments: { deck: 'Cardio', cards: [{ front: 'El {{c1::nodo sinusal}} marca el {{c2::ritmo}}' }] } });
     expect(res.isError).toBeFalsy();
+    expect((res.structuredContent as { created: unknown[] }).created).toHaveLength(2);
     expect(JSON.parse((res.content as Array<{ text: string }>)[0].text).created).toHaveLength(2);
   });
 
@@ -201,6 +202,7 @@ describe('MCP Apps (study widget in the chat)', () => {
     const blocks = next.content as Array<{ type: string; mimeType?: string }>;
     expect(blocks.map((b) => b.type)).toEqual(['text', 'image']);
     expect(blocks[1].mimeType).toBe('image/png');
+    expect(next.structuredContent).toHaveProperty('card');
     expect(revealCard(user.id, id).card.front).toContain('media:');
   });
 });
