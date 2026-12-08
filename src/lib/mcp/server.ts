@@ -113,7 +113,9 @@ PLANNING
 get_stats gives due counts, estimated minutes for today (from the learner's own pace), today's progress, 30-day retention, streak, a 7-day forecast with minutes and the weakest cards. get_progress_map gives the whole picture: every subject's mastery (estimated recall of all its cards right now), coverage, consolidated and weak cards, exam readiness, the study heatmap, document coverage and \`recommendations\` (what to do next, most urgent first). Use them to suggest what to study next, and present progress as a short summary with the next action, not decorative numbers. Streaks and heatmaps are information, never pressure. Timestamps are UTC ISO-8601; the learner's timezone is in get_stats.settings.`;
 
 function ok(data: unknown): CallToolResult {
-  return { content: [{ type: 'text', text: JSON.stringify(data) }] };
+  const structuredContent =
+    data !== null && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>) : { result: data };
+  return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent };
 }
 
 /** JSON plus the card's images as image blocks, so agents that see images can use them. */
@@ -122,7 +124,10 @@ async function withImages(userId: string, fn: () => unknown, texts: (data: never
   if (result.isError) return result;
   const data = JSON.parse((result.content[0] as { text: string }).text);
   const images = mediaPayload(userId, texts(data as never).filter((t): t is string => Boolean(t)), 3 * 1024 * 1024);
-  return { content: [...result.content, ...images.map((image) => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }))] };
+  return {
+    ...result,
+    content: [...result.content, ...images.map((image) => ({ type: 'image' as const, data: image.data, mimeType: image.mimeType }))],
+  };
 }
 
 function fail(error: unknown): CallToolResult {
@@ -638,7 +643,7 @@ export function createMcpServer(user: AuthUser): McpServer {
         const { id } = JSON.parse((result.content[0] as { text: string }).text) as { id: string };
         const media = getMedia(user.id, id);
         if (!media.mimeType.startsWith('image/') || media.mimeType === 'image/svg+xml') return result;
-        return { content: [...result.content, { type: 'image' as const, data: media.data.toString('base64'), mimeType: media.mimeType }] };
+        return { ...result, content: [...result.content, { type: 'image' as const, data: media.data.toString('base64'), mimeType: media.mimeType }] };
       })
   );
 

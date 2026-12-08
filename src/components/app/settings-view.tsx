@@ -7,6 +7,7 @@ import { FileInput } from '@/components/ui/file-input';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api/client';
 import type { UserSettings } from '@/lib/core/settings';
+import { localMcpClientSnippets } from '@/lib/mcp/client-config';
 
 export interface ConnectionInfo {
   /** Absolute path of the stdio MCP entry point (dist/cli.mjs). */
@@ -61,14 +62,7 @@ export function SettingsView({ connection }: { connection: ConnectionInfo }) {
   const token = tokenRequired ? 'TU_TOKEN' : '';
   const httpHeaders = tokenRequired ? { Authorization: `Bearer ${token}` } : undefined;
   const snippets = [
-    {
-      title: 'Claude Code',
-      code: `claude mcp add recallforge -- node "${cliPath}" mcp`,
-    },
-    {
-      title: 'Claude Desktop, Cursor, VS Code, Windsurf, Codex y otros clientes MCP (archivo de configuración)',
-      code: JSON.stringify({ mcpServers: { recallforge: { command: 'node', args: [cliPath, 'mcp'] } } }, null, 2),
-    },
+    ...localMcpClientSnippets(cliPath),
     {
       title: 'Agentes que se conectan por HTTP (mientras esta web esté abierta)',
       code: JSON.stringify(
